@@ -1,1 +1,1 @@
-"""Haystack 2.x RAG + Agent example app."""
+"""Haystack 3.x RAG + Agent example app."""

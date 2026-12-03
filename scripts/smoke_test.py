@@ -70,8 +70,8 @@ def main() -> int:
         print(f"      {line}")
 
     # 4. Full-mode pipeline construction (no server needed, client is lazy).
-    # The OpenAI client needs *some* api_key value at construction time,
-    # so the dummy defaults are set here just as Settings.from_env does.
+    # In Haystack 3.x API keys resolve at warm-up, not construction, but the
+    # dummy defaults are set here just as Settings.from_env does.
     import os
 
     os.environ.setdefault("TEI_API_KEY", "not-needed")
@@ -87,11 +87,22 @@ def main() -> int:
     for needle in (
         "QdrantHybridRetriever",
         "HuggingFaceTEIRanker",
+        "HuggingFaceTEISparseTextEmbedder",
         "OpenAITextEmbedder",
     ):
         assert needle in full_dump, f"full pipeline dump missing {needle}"
     print("[4/4] Full-mode query pipeline constructs OK "
-          "(QdrantHybridRetriever + HuggingFaceTEIRanker + TEI embedder).")
+          "(QdrantHybridRetriever + HuggingFaceTEIRanker + TEI embedders).")
+
+    # 3.x deserialization is gated by a module allowlist. The full pipeline
+    # now references only haystack / haystack_integrations modules (the
+    # custom app.tei_sparse components are gone), so it must load back
+    # without extra allowlisting.
+    from haystack import Pipeline
+
+    reloaded = Pipeline.loads(full_dump)
+    assert "retriever" in reloaded.graph.nodes, "reloaded pipeline lost retriever"
+    print("      Full-mode pipeline reloads from YAML (loads round-trip OK).")
     print("\nSmoke test PASSED. (LLM generation and live Qdrant/TEI/vLLM "
           "calls were NOT tested here.)")
     return 0

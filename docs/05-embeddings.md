@@ -8,11 +8,13 @@ Inference (TEI). The dense vectors come from TEI's OpenAI-compatible
 endpoint: Haystack's `OpenAIDocumentEmbedder` and `OpenAITextEmbedder`
 are pointed at `TEI_BASE_URL` (for example `http://localhost:8080/v1`)
 with model `BAAI/bge-m3` and 1024 dimensions. The sparse vectors come
-from TEI's native `/embed_sparse` endpoint, through the small custom
-components in `app/tei_sparse.py` — Haystack 2.31 ships no component
-for that endpoint, so this is the one place the app has custom embedding
-code. Both dense and sparse vectors are stored in Qdrant for hybrid
-retrieval.
+from TEI's native `/embed_sparse` endpoint, through the official
+`HuggingFaceTEISparseDocumentEmbedder` and `HuggingFaceTEISparseTextEmbedder`
+from the `huggingface-api-haystack` package. (Before the Haystack 3.x
+upgrade these were small custom components in `app/tei_sparse.py`, because
+Haystack 2.31 shipped no component for that endpoint; the official
+embedders made the custom code unnecessary. Both dense and sparse vectors
+are stored in Qdrant for hybrid retrieval.
 
 In local mode the embeddings come from a sentence-transformers model
 running in-process (set `LOCAL_EMBEDDING_MODEL`, for example

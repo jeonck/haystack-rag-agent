@@ -1,17 +1,23 @@
-"""Haystack 2.31.1 pipelines: indexing, retrieval, query (RAG) and agent.
+"""Haystack 3.5.0 pipelines: indexing, retrieval, query (RAG) and agent.
 
 All component import paths below were verified against the installed
-haystack-ai 2.31.1 / qdrant-haystack 13.1.1. Two things that do NOT exist
-in 2.31 (and are therefore not used here):
+haystack-ai 3.5.0 / qdrant-haystack 14.0.0 / huggingface-api-haystack 3.1.2.
+Changes vs the 2.31.1 version of this file (see README for the full list):
 
-- ``TransformersRanker`` was removed from ``haystack.components.rankers``.
-  The TEI reranker is ``HuggingFaceTEIRanker`` (full mode); the
-  sentence-transformers cross-encoder ranker is
-  ``TransformersSimilarityRanker`` (local mode, optional).
-- ``QdrantBM25Retriever`` does not exist in qdrant-haystack 13.1.1.
+- ``HuggingFaceTEIRanker`` moved out of Haystack core into
+  ``huggingface-api-haystack``:
+  ``haystack_integrations.components.rankers.huggingface_api``.
+- ``SentenceTransformersTextEmbedder`` / ``...DocumentEmbedder`` moved
+  into ``sentence-transformers-haystack`` and are imported lazily inside
+  the local-mode branches, so demo/full mode never need torch.
+- The TEI sparse embedders are now OFFICIAL: ``huggingface-api-haystack``
+  ships ``HuggingFaceTEISparseTextEmbedder`` /
+  ``HuggingFaceTEISparseDocumentEmbedder`` (same TEI ``/embed_sparse``
+  endpoint, same output sockets). The custom ``app.tei_sparse``
+  implementation was deleted; that module is now only a re-export shim.
+- ``QdrantBM25Retriever`` still does not exist in qdrant-haystack 14.0.0.
   Full-mode hybrid retrieval is ``QdrantHybridRetriever`` (dense + sparse,
-  RRF fused inside Qdrant). The sparse side needs a sparse embedding, which
-  TEI provides via ``/embed_sparse`` — see :mod:`app.tei_sparse`.
+  RRF fused inside Qdrant).
 
 Pipeline shapes
 ---------------
@@ -28,8 +34,8 @@ Query:
 - local: SentenceTransformersTextEmbedder -> InMemoryEmbeddingRetriever -+
          InMemoryBM25Retriever ------------------------------------------+-> DocumentJoiner (RRF)
                                                                               -> [prompt -> generator]
-- full:  OpenAITextEmbedder (TEI) -> QdrantHybridRetriever <- TEISparseTextEmbedder
-              -> [HuggingFaceTEIRanker] -> [prompt -> generator]
+- full:  OpenAITextEmbedder (TEI) -> QdrantHybridRetriever <- HuggingFaceTEISparseTextEmbedder
+              -> [HuggingFaceTEIRanker] -> [prompt builder -> generator.messages]
 
 The generator (and prompt builder) are added only when an LLM endpoint is
 configured; otherwise the query pipeline is retrieval-only and returns the
@@ -50,13 +56,10 @@ from haystack.components.converters import (
 from haystack.components.embedders import (
     OpenAIDocumentEmbedder,
     OpenAITextEmbedder,
-    SentenceTransformersDocumentEmbedder,
-    SentenceTransformersTextEmbedder,
 )
 from haystack.components.generators.chat import OpenAIChatGenerator
 from haystack.components.joiners import DocumentJoiner
 from haystack.components.preprocessors import DocumentCleaner, DocumentSplitter
-from haystack.components.rankers import HuggingFaceTEIRanker
 from haystack.components.retrievers import (
     InMemoryBM25Retriever,
     InMemoryEmbeddingRetriever,
@@ -65,6 +68,13 @@ from haystack.components.writers import DocumentWriter
 from haystack.document_stores.in_memory import InMemoryDocumentStore
 from haystack.document_stores.types import DuplicatePolicy
 from haystack.utils import Secret
+from haystack_integrations.components.embedders.huggingface_api import (
+    HuggingFaceTEISparseDocumentEmbedder,
+    HuggingFaceTEISparseTextEmbedder,
+)
+from haystack_integrations.components.rankers.huggingface_api import (
+    HuggingFaceTEIRanker,
+)
 from haystack_integrations.components.retrievers.qdrant import (
     QdrantEmbeddingRetriever,
     QdrantHybridRetriever,
@@ -72,7 +82,11 @@ from haystack_integrations.components.retrievers.qdrant import (
 from haystack_integrations.document_stores.qdrant import QdrantDocumentStore
 
 from app.config import Settings
-from app.tei_sparse import TEISparseDocumentEmbedder, TEISparseTextEmbedder
+
+# NOTE: SentenceTransformers embedders live in the separate
+# sentence-transformers-haystack package since Haystack 3.0 and are
+# imported lazily inside the local-mode branches below, so demo/full
+# mode never need torch. See requirements-local.txt.
 
 CITATION_PROMPT = """You answer questions about the Haystack RAG example app using ONLY the documents below.
 
@@ -167,12 +181,20 @@ def build_indexing_pipeline(
         )
         pipe.add_component(
             "sparse_embedder",
-            TEISparseDocumentEmbedder(base_url=settings.tei_native_base_url),
+            HuggingFaceTEISparseDocumentEmbedder(
+                api_base_url=settings.tei_native_base_url
+            ),
         )
         pipe.connect("splitter.documents", "dense_embedder.documents")
         pipe.connect("dense_embedder.documents", "sparse_embedder.documents")
         last = "sparse_embedder"
     elif settings.mode == "local":
+        # Lazy import: sentence-transformers-haystack (and torch) is an
+        # optional dependency, see requirements-local.txt.
+        from haystack_integrations.components.embedders.sentence_transformers import (  # noqa: E501
+            SentenceTransformersDocumentEmbedder,
+        )
+
         pipe.add_component(
             "dense_embedder",
             SentenceTransformersDocumentEmbedder(
@@ -212,7 +234,9 @@ def build_retrieval_pipeline(settings: Settings, document_store) -> Pipeline:
         )
         pipe.add_component(
             "sparse_embedder",
-            TEISparseTextEmbedder(base_url=settings.tei_native_base_url),
+            HuggingFaceTEISparseTextEmbedder(
+                api_base_url=settings.tei_native_base_url
+            ),
         )
         pipe.add_component(
             "retriever",
@@ -227,6 +251,12 @@ def build_retrieval_pipeline(settings: Settings, document_store) -> Pipeline:
             "retriever.query_sparse_embedding",
         )
     elif settings.mode == "local":
+        # Lazy import: sentence-transformers-haystack (and torch) is an
+        # optional dependency, see requirements-local.txt.
+        from haystack_integrations.components.embedders.sentence_transformers import (  # noqa: E501
+            SentenceTransformersTextEmbedder,
+        )
+
         pipe.add_component(
             "dense_embedder",
             SentenceTransformersTextEmbedder(model=settings.local_embedding_model),
@@ -301,7 +331,9 @@ def build_query_pipeline(settings: Settings, document_store) -> Pipeline:
         ),
     )
     pipe.connect(f"{last}.documents", "prompt_builder.documents")
-    pipe.connect("prompt_builder.prompt", "generator.prompt")
+    # Haystack 3.x: the chat generator's input socket is "messages"
+    # (list[ChatMessage] | str). The 2.x "prompt" socket is gone.
+    pipe.connect("prompt_builder.prompt", "generator.messages")
     return pipe
 
 

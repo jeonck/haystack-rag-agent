@@ -2,3 +2,4 @@
 # Needs PyTorch (~800 MB download) and a model download on first use.
 # Kept separate because the core app runs without it.
 sentence-transformers>=3
+sentence-transformers-haystack>=2.2,<3

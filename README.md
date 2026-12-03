@@ -1,6 +1,6 @@
 # Haystack RAG + Agent — example app
 
-A small, readable example of **Haystack 2.x** doing hybrid RAG plus a thin
+A small, readable example of **Haystack 3.x** doing hybrid RAG plus a thin
 agent: an indexing pipeline, a hybrid retrieval pipeline with reranking, a
 citation-mandatory answer step, and an agent with two tools. It runs in
 three modes from one codebase, all configured by environment variables.
@@ -20,14 +20,15 @@ three modes from one codebase, all configured by environment variables.
 app/
   config.py       all settings from env vars (nothing hardcoded)
   pipelines.py    indexing / retrieval / query pipelines
-  tei_sparse.py   custom TEI /embed_sparse components (see below)
+  tei_sparse.py   re-export shim for the official TEI sparse embedders
+                  (custom implementation removed in the 3.x upgrade)
   agent.py        thin Agent: search_documents + calculator tools
   api.py          FastAPI app + static chat UI
   cli.py          python -m app.cli index | ask | serve
 static/index.html minimal chat UI
 docs/             sample corpus (6 short Markdown files about this app)
 scripts/
-  smoke_test.py   no keys, no downloads: index -> retrieve -> dump YAML
+  smoke_test.py   no keys, no downloads: index -> retrieve -> dump/load YAML
   eval.py         golden-set retrieval recall@5 + citation check
 docker-compose.yml  Qdrant v1.20.3
 ```
@@ -69,16 +70,54 @@ python scripts/eval.py         # 8 golden Q&A: recall@5 + citation rate
 
 ## What was actually verified here (2026-12-03)
 
-On a CPU-only VM with no API keys and no GPU, using haystack-ai **2.31.1**
-(latest 2.x on PyPI) and qdrant-haystack **13.1.1**:
+On a CPU-only VM with no API keys and no GPU, using haystack-ai **3.5.0**
+(latest 3.x on PyPI), qdrant-haystack **14.0.0** and
+huggingface-api-haystack **3.1.2**:
 
 - Every component import path in `app/` was checked against the installed
   packages (converters, cleaner, splitter, embedders, retrievers, joiner,
   ranker, prompt builder, chat generator, writer, Agent, Tool).
 - `scripts/smoke_test.py` passes: indexing writes chunks, BM25 retrieval
   returns relevant passages for two questions, the query pipeline dumps
-  to YAML, and the full-mode pipeline constructs (Qdrant client is lazy).
+  to YAML **and loads back** (`Pipeline.loads` round-trip), and the
+  full-mode pipeline constructs (Qdrant client is lazy).
 - `scripts/eval.py` runs in demo mode (retrieval recall@5 + citation).
+
+## What changed in the 3.x upgrade (2.31.1 -> 3.5.0)
+
+Haystack 3.x is an evolution of 2.x, not a rewrite, but several components
+moved out of core. Each change below was verified against the installed
+3.5.0 packages (see the [migration guide](https://docs.haystack.deepset.ai/docs/migration)):
+
+- **`HuggingFaceTEIRanker` moved** from `haystack.components.rankers` to
+  the `huggingface-api-haystack` package
+  (`haystack_integrations.components.rankers.huggingface_api`). Added to
+  `requirements.txt`.
+- **TEI sparse embedders are now official.** `huggingface-api-haystack`
+  3.x ships `HuggingFaceTEISparseTextEmbedder` /
+  `HuggingFaceTEISparseDocumentEmbedder` (same TEI `/embed_sparse`
+  endpoint, same output sockets). The custom `app/tei_sparse.py`
+  implementation was deleted; the file is now only a re-export shim.
+- **SentenceTransformers embedders moved** to `sentence-transformers-haystack`
+  (`haystack_integrations.components.embedders.sentence_transformers`) and
+  are imported lazily inside the local-mode branches, so demo/full mode
+  never need torch. Added to `requirements-local.txt`.
+- **`Agent` unchanged for this app**: `max_agent_steps` and the init-time
+  `system_prompt` still exist in 3.x. (Runtime `system_prompt`/`user_prompt`
+  args and the old `tool_invoker_kwargs` are gone, but this app never used
+  them.)
+- **Prompt builders now require template variables by default.** The
+  citation prompt uses `{{ documents }}` and `{{ query }}` and both are
+  always supplied at run time, so no change was needed.
+- **Deserialization is allowlisted in 3.x.** Pipelines here reference only
+  `haystack` / `haystack_integrations` modules, so `Pipeline.loads`
+  works with no extra allowlisting (verified by the smoke test).
+- **`Document.id` changed for documents with non-empty `meta`.** If you
+  upgrade a Qdrant collection that was indexed with Haystack 2.x,
+  **re-ingest it** — the old chunk IDs will not match the new ones.
+- `TransformersRanker` is still gone (removed in 2.x); `QdrantBM25Retriever`
+  still does not exist in qdrant-haystack 14.0.0 — hybrid retrieval with
+  Qdrant is `QdrantHybridRetriever`.
 
 ## What was NOT verified here
 
@@ -87,32 +126,23 @@ On a CPU-only VM with no API keys and no GPU, using haystack-ai **2.31.1**
   agent loop were constructed but never executed.
 - **No live Qdrant / TEI / vLLM call was made.** There is no Docker or GPU
   here. Full mode needs those services; run the smoke test there first.
-- **The TEI sparse embedders** (`app/tei_sparse.py`) call TEI's native
-  `/embed_sparse` endpoint, which could not be exercised without a TEI
-  server. The response parsing accepts the documented TEI shape and fails
-  loudly on anything else.
+- **The TEI sparse embedders** (now the official
+  `HuggingFaceTEISparse*Embedder` from `huggingface-api-haystack`) call
+  TEI's native `/embed_sparse` endpoint, which could not be exercised
+  without a TEI server. They are constructed (not run) in the smoke test.
 - **Local mode** needs PyTorch + a model download (`requirements-local.txt`).
-  The torch wheel download repeatedly failed on this VM's network, so the
-  sentence-transformers path is import-checked only.
-
-## Two things that do not exist in Haystack 2.31.1
-
-Found while verifying imports — recorded here so nobody re-adds them:
-
-- `TransformersRanker` was removed from `haystack.components.rankers`.
-  Use `HuggingFaceTEIRanker` (TEI reranking) or
-  `TransformersSimilarityRanker` (local cross-encoder).
-- `QdrantBM25Retriever` does not exist in qdrant-haystack 13.1.1.
-  Hybrid retrieval with Qdrant is `QdrantHybridRetriever`, which needs a
-  dense embedding **and** a sparse embedding per query — the reason
-  `app/tei_sparse.py` exists. There is also no `tei-haystack` package on
-  PyPI and no TEI embedder in Haystack core.
+  The torch download on this VM was progressing but too slow (killed after
+  ~10 minutes); the `sentence-transformers-haystack` module path and class
+  names were verified against the installed integration package instead,
+  and the local-mode imports are lazy, so a full local-mode run still
+  needs torch + a model download on the target machine.
 
 ## Chunking note
 
 The modular-RAG design values are 800 tokens / 120 overlap. Haystack's
 `DocumentSplitter` counts **words**, not tokens, so `SPLIT_LENGTH=800`
-means 800 words with `respect_sentence_boundary=True` — an approximation
+means 800 words with `respect_sentence_boundary=False` (the `True` setting
+would need an nltk punkt download at runtime) — an approximation
 of the design value, stated honestly rather than silently relabelled.
 
 ## 빠른 시작 (Korean)
