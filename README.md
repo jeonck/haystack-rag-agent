@@ -14,6 +14,67 @@ three modes from one codebase, all configured by environment variables.
   + `QdrantHybridRetriever` (RRF inside Qdrant) + TEI reranker
   (bge-reranker-v2-m3, top 50 → top 5) + vLLM chat model (Qwen3-32B).
 
+## First time here? Start here
+
+This app takes about **5 minutes** to try, and the default mode needs
+**nothing but Python** — no API keys, no GPU, no Docker, no model
+downloads. You will end up with a small chat page that answers questions
+from six short sample documents.
+
+**You need:** Python 3.10 or newer (3.12 recommended), `git`, and a
+terminal. Check with `python3 --version`.
+
+**Step 1 — get the code:**
+
+```bash
+git clone https://github.com/jeonck/haystack-rag-agent.git
+cd haystack-rag-agent
+```
+
+**Step 2 — install:**
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+**Step 3 — run it:**
+
+```bash
+python -m app.cli serve        # open http://localhost:8000
+```
+
+**What you will see:** a minimal chat page. Type a question and it
+answers with passages from the sample documents, each one naming its
+source file. In this default (demo) mode the answers are **retrieved
+passages, not LLM-generated text** — that is expected; there is no LLM
+connected yet. Try these two first (they are the verified examples):
+
+- "How does hybrid retrieval work?"
+- "What tools does the agent have?"
+
+**What to try next:**
+
+- Ask from the terminal instead: `python -m app.cli ask "How does hybrid retrieval work?"`
+- See what is indexed: open http://localhost:8000/api/sources
+- Check the quality: `python scripts/eval.py` (8 golden questions)
+- Connect a real LLM: set `LLM_BASE_URL` to an OpenAI-compatible server
+  (for example vLLM) and restart — answers become generated, with
+  citations. The Agent toggle needs this too.
+
+**If something goes wrong:**
+
+| What you see | What it means | What to do |
+| --- | --- | --- |
+| `/api/agent` answers 503 "Agent mode needs an LLM endpoint" | Normal in demo mode — the agent needs a model | Set `LLM_BASE_URL` (see Full mode below) |
+| Answers are passages, not fluent text | Normal in demo mode — no LLM is connected | Same as above |
+| `question must not be empty` (400) | You sent an empty question | Type a question first |
+| Port 8000 is already in use | Something else uses the port | `python -m app.cli serve --port 8001` |
+| `pip install` fails | Usually the Python version or a stale venv | Check `python3 --version` (needs 3.10+), use a fresh `.venv` |
+
+If you are still stuck, run `python scripts/smoke_test.py` — it needs no
+keys and no downloads, and its output shows exactly which step fails.
+
 ## Layout
 
 ```
@@ -147,16 +208,34 @@ of the design value, stated honestly rather than silently relabelled.
 
 ## 빠른 시작 (Korean)
 
+**5분이면 됩니다.** 기본값은 **데모 모드**입니다. 외부 서비스, API 키,
+모델 다운로드 없이 바로 동작하고, `docs/` 샘플 문서에서 발췌문을 찾아
+답합니다. LLM을 연결하려면 `LLM_BASE_URL`을 OpenAI 호환 서버(vLLM 등)로
+설정하세요. 전체 구성(Qdrant + TEI + vLLM)은 위 Full mode와
+`.env.example`을 보세요.
+
 ```bash
+git clone https://github.com/jeonck/haystack-rag-agent.git
+cd haystack-rag-agent
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 python -m app.cli serve   # http://localhost:8000 접속
 ```
 
-기본값은 **데모 모드**입니다. 외부 서비스, API 키, 모델 다운로드 없이
-바로 동작하고, `docs/` 샘플 문서에서 발췌문을 찾아 답합니다.
-LLM을 연결하려면 `LLM_BASE_URL`을 OpenAI 호환 서버(vLLM 등)로 설정하세요.
-전체 구성(Qdrant + TEI + vLLM)은 위 Full mode와 `.env.example`을 보세요.
+**필요한 것:** Python 3.10 이상(3.12 권장), `git`, 터미널. `python3 --version`으로
+확인하세요.
+
+**처음 해볼 질문:** "How does hybrid retrieval work?", "What tools does
+the agent have?" — 데모 모드에서는 답이 LLM이 쓴 문장이 아니라 샘플
+문서에서 가져온 발췌문이라는 게 정상입니다. 발췌문마다 출처 파일이
+적혀 있어요.
+
+**막히면:** Agent가 503을 뱉으면 LLM이 안 연결된 거라 정상입니다.
+`LLM_BASE_URL`을 설정하세요. 8000번 포트가 차 있으면
+`python -m app.cli serve --port 8001`로 바꾸고, 설치가 안 되면
+Python 버전부터 확인하세요. `python scripts/smoke_test.py`는 키 없이
+돌아가고 어느 단계에서 막히는지 그대로 보여줍니다.
+
 이 VM에서는 LLM 생성, Qdrant/TEI/vLLM 실연결, 로컬 임베딩 모델은
 검증하지 못했습니다. 자세한 검증 범위는 위 "What was actually verified"
 절을 보세요.
