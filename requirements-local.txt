@@ -1,0 +1,4 @@
+# Optional: local embedding mode only (LOCAL_EMBEDDING_MODEL).
+# Needs PyTorch (~800 MB download) and a model download on first use.
+# Kept separate because the core app runs without it.
+sentence-transformers>=3

@@ -1,0 +1,14 @@
+# Qdrant only. TEI and vLLM run on a GPU machine; see README for their setup.
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.20.3
+    container_name: haystack-qdrant
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+    volumes:
+      - qdrant_data:/qdrant/storage
+    restart: unless-stopped
+
+volumes:
+  qdrant_data:
